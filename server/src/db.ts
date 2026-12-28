@@ -1,56 +1,27 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import postgres from 'postgres'
 import { env, wholeFromEnv } from './env.js'
+import { isPooledNeonUrl } from './db/directUrl.js'
 
 export type Sql = postgres.Sql
 export type Tx = postgres.TransactionSql
 
-/**
- * The runtime connection: the tracker_app role, which RLS applies to.
- * Its options are the sign-in role's too (`asAuth`, below).
- *
- * Prepared statements, on. They were off for a PgBouncer in transaction
- * mode that has not been put in front of the database — and the cost of
- * being ready for it was paid on every query since: unprepared, a query
- * with parameters is described before it is run, a round trip of its own,
- * and the describe makes the driver wait instead of sending the next query
- * behind it. Measured against a database 20 ms away, an open task took 880
- * ms with them off; most of that was this. PgBouncer has kept prepared
- * statements across transaction mode since 1.21 (`max_prepared_statements`),
- * so this is no longer the thing in its way.
- */
-const OPTIONS = {
+const ON_VERCEL = Boolean(process.env.VERCEL)
+const poolOptionsFor = (url: string) => ({
   prepare: true,
   onnotice: () => {},
-  /*
-   * No JIT, on every connection this application opens.
-   *
-   * Postgres turns the compiler on when a plan's *estimated* cost crosses a
-   * threshold, and row-level security inflates that estimate enormously: the
-   * policies inline subqueries and function calls into every plan, so a
-   * query over twenty-three rows looked expensive enough to be worth
-   * compiling. It compiled 112 functions and spent 538 ms doing it, out of
-   * 732 ms total — the compilation cost more than five times the query.
-   *
-   * That was the whole reason a chat room took two seconds to open. Not the
-   * volume: the demo has twenty-three messages in seven rooms.
-   *
-   * JIT is right for analytical work, where a long scan pays back the
-   * compilation. Nothing in this product is that shape — every query is a
-   * small indexed lookup under RLS, and the load table makes them bigger
-   * without making them longer-running per row. So it is off here rather
-   * than tuned per query, because the next RLS-heavy query will cross the
-   * same threshold for the same wrong reason.
-   */
-  connection: { jit: 'off' },
+  ...(ON_VERCEL ? { idle_timeout: 20 } : {}),
+  // Neon's PgBouncer pooler in transaction mode can ignore/reject arbitrary
+  // startup parameters; only send `jit: 'off'` on direct connections.
+  ...(isPooledNeonUrl(url) ? {} : { connection: { jit: 'off' } }),
   types: {
     // Dates come back as strings: a date is a plan with no zone, and turning
     // it into a Date would mix in the server's timezone.
     date: { to: 1082, from: [1082], serialize: (x: string) => x, parse: (x: string) => x },
   },
-}
+})
 
-export const sql: Sql = postgres(env.databaseUrlApp, { ...OPTIONS, max: env.poolMax })
+export const sql: Sql = postgres(env.databaseUrlApp, { ...poolOptionsFor(env.databaseUrlApp), max: env.poolMax })
 
 /**
  * The projects a token is limited to, for the request it came with.
@@ -291,7 +262,11 @@ export async function asWorker<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
   if (!worker) {
     if (!env.databaseUrlWorker) console.error('DATABASE_URL_WORKER is not set: the worker’s queues and clear-out will be refused')
     worker = env.databaseUrlWorker
-      ? postgres(env.databaseUrlWorker, { max: 4, prepare: true, onnotice: workerNotice, connection: { jit: 'off' } })
+      ? postgres(env.databaseUrlWorker, {
+          ...poolOptionsFor(env.databaseUrlWorker),
+          max: ON_VERCEL ? 2 : 4,
+          onnotice: workerNotice,
+        })
       : sql
   }
   return worker.begin(fn) as Promise<T>
@@ -323,7 +298,7 @@ function authPool(): Sql {
     if (!env.databaseUrlAuth && env.databaseUrlApp !== env.databaseUrl) {
       console.error('DATABASE_URL_AUTH is not set and cannot be made from DATABASE_URL_APP: signing in will be refused')
     }
-    auth = env.databaseUrlAuth ? postgres(env.databaseUrlAuth, { ...OPTIONS, max: 6 }) : sql
+    auth = env.databaseUrlAuth ? postgres(env.databaseUrlAuth, { ...poolOptionsFor(env.databaseUrlAuth), max: ON_VERCEL ? 2 : 6 }) : sql
   }
   return auth
 }
@@ -376,10 +351,8 @@ export async function asAuthThenActor<T>(fn: (tx: Tx, actAs: (actorId: string) =
 let boards: Sql | null = null
 export const boardPool = (): Sql =>
   (boards ??= postgres(env.databaseUrlApp, {
-    max: wholeFromEnv(process.env.BOARD_POOL, 4),
-    prepare: true,
-    onnotice: () => {},
-    connection: { jit: 'off' },
+    ...poolOptionsFor(env.databaseUrlApp),
+    max: wholeFromEnv(process.env.BOARD_POOL, ON_VERCEL ? 2 : 4),
   }))
 
 /* How long each board transaction took, told to whoever is watching — the

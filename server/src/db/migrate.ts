@@ -12,6 +12,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import postgres from 'postgres'
 import { authUrlFrom } from './authUrl.js'
+import { directUrlFor, shouldUsePlainRolePasswords } from './directUrl.js'
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations')
 
@@ -169,8 +170,12 @@ export async function migrate(
   } = {},
 ): Promise<string[]> {
   const dir = opts.dir ?? MIGRATIONS
+  // Migrations hold a session-level advisory lock and set roles: on Neon,
+  // always use the direct (non-pooler) hostname.
+  const targetUrl = directUrlFor(url, process.env.DATABASE_URL_DIRECT ?? process.env.DATABASE_URL_UNPOOLED)
+  const plainPasswords = shouldUsePlainRolePasswords(targetUrl)
   // Migrations run as the table owner, not as the application role.
-  const sql = postgres(url, { max: 1, onnotice: () => {}, connection: { lock_timeout: 10_000 } })
+  const sql = postgres(targetUrl, { max: 1, onnotice: () => {}, connection: { lock_timeout: 10_000 } })
   const applied: string[] = []
   try {
     await takeTheLock(sql, opts.lockWait ?? 30 * 60_000)
@@ -219,12 +224,12 @@ export async function migrate(
         applied.push(file)
       }
     }
-    await letTheAppIn(sql)
-    await letTheAppIn(sql, process.env.DATABASE_URL_WORKER, 'tracker_worker')
+    await letTheAppIn(sql, process.env.DATABASE_URL_APP, undefined, plainPasswords)
+    await letTheAppIn(sql, process.env.DATABASE_URL_WORKER, 'tracker_worker', plainPasswords)
     /* The sign-in role from `DATABASE_URL_AUTH`, or from what `db/authUrl.ts`
        makes of `DATABASE_URL_APP` — the string the serving start connects
        with, so the two cannot disagree. Once it exists (migration 308). */
-    await letTheAppIn(sql, authUrlFrom(process.env.DATABASE_URL_AUTH, process.env.DATABASE_URL_APP), 'tracker_auth')
+    await letTheAppIn(sql, authUrlFrom(process.env.DATABASE_URL_AUTH, process.env.DATABASE_URL_APP), 'tracker_auth', plainPasswords)
     await after?.(sql)
     return applied
   } finally {
@@ -251,7 +256,7 @@ export async function migrate(
  * operator put in the environment, and this makes the role match it rather
  * than inventing anything.
  */
-async function letTheAppIn(sql: postgres.Sql, url = process.env.DATABASE_URL_APP, only?: string): Promise<void> {
+async function letTheAppIn(sql: postgres.Sql, url = process.env.DATABASE_URL_APP, only?: string, plainPassword = false): Promise<void> {
   /* The worker's role the same way, from `DATABASE_URL_WORKER` — and only
      that role: a string naming another user is a mistake, not a request to
      give the owner a new password. */
@@ -274,13 +279,16 @@ async function letTheAppIn(sql: postgres.Sql, url = process.env.DATABASE_URL_APP
   // by hand: `format` with %I and %L is the escaping, not a concatenation
   // somebody has to get right.
   //
-  // And what is sent is a SCRAM-SHA-256 verifier made here, never the
+  // By default what is sent is a SCRAM-SHA-256 verifier made here, never the
   // password: a statement that fails, or a server set to `log_statement =
   // ddl` (or `all`, which logs the parameter of the `format` too), writes it
   // to the log whole, and a verifier there cannot be signed in with.
-  // Postgres stores a verifier it is handed as it is.
+  // Neon rejects pre-hashed SCRAM verifiers (`SQLSTATE XX000`,
+  // `SendDeltasToControlPlane`), so `plainPassword` sends the escaped
+  // plaintext password over TLS when targeting Neon or MIGRATE_PLAIN_PASSWORDS=1.
+  const passwordValue = plainPassword ? secret : scramVerifier(secret)
   const [made] = await sql<{ format: string }[]>`
-    select format('alter role %I login password %L', ${role}::text, ${scramVerifier(secret)}::text)`
+    select format('alter role %I login password %L', ${role}::text, ${passwordValue}::text)`
   await sql.unsafe(made!.format)
 }
 

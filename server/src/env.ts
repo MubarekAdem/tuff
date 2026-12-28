@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { authUrlFrom } from './db/authUrl.js'
+import { directUrlFor } from './db/directUrl.js'
 function required(name: string): string {
   const v = process.env[name]
   if (!v) throw new Error(`${name} is not set — see .env.example`)
@@ -203,14 +204,22 @@ readOidcName(process.env.OIDC_NAME)
 export const env = {
   /** The table owner. Migrations and seed only: it bypasses RLS. */
   databaseUrl: required('DATABASE_URL'),
+  /** Direct (non-pooled) owner URL for migrations and advisory locks on Neon. */
+  databaseUrlDirect: directUrlFor(required('DATABASE_URL'), process.env.DATABASE_URL_DIRECT ?? process.env.DATABASE_URL_UNPOOLED),
   /** The application role. RLS applies to it — all runtime goes through here. */
   databaseUrlApp: process.env.DATABASE_URL_APP ?? required('DATABASE_URL'),
+  /** Direct (non-pooled) app URL for Postgres `LISTEN`/`NOTIFY` (`realtime.ts`). */
+  databaseUrlAppDirect: directUrlFor(process.env.DATABASE_URL_APP ?? required('DATABASE_URL'), process.env.DATABASE_URL_APP_DIRECT),
   /** The worker's role, which alone may call the worker's functions — migration 153. */
   databaseUrlWorker: process.env.DATABASE_URL_WORKER ?? '',
   /** The sign-in role, which alone may write a way in, make a session or a
       token, or delete an account — migration 308.
       `DATABASE_URL_AUTH`, or made from `DATABASE_URL_APP` (`db/authUrl.ts`). */
   databaseUrlAuth: authUrlFrom(process.env.DATABASE_URL_AUTH, process.env.DATABASE_URL_APP),
+  /** Bearer secret protecting `/api/cron` when running worker passes on Vercel Cron. */
+  get cronSecret(): string {
+    return (process.env.CRON_SECRET ?? '').trim()
+  },
   jwtSecret: required('JWT_SECRET'),
   /**
    * The key for secrets kept to be read back — a second factor's seed, an
@@ -224,11 +233,10 @@ export const env = {
   encryptionKeyPrevious: atRestKey('ENCRYPTION_KEY_PREVIOUS'),
   port: wholeFromEnv(process.env.PORT, 8787),
   /**
-   * Pool size. At tens of thousands of users the connections are held not by
-   * Postgres but by the pool in front of it: in production that is PgBouncer in
-   * transaction mode, which is why the driver runs without prepared statements.
+   * Pool size. On Vercel serverless instances default lower so concurrent
+   * Fluid compute instances don't exhaust Postgres connections.
    */
-  poolMax: wholeFromEnv(process.env.PG_POOL_MAX, 20),
+  poolMax: wholeFromEnv(process.env.PG_POOL_MAX, process.env.VERCEL ? 5 : 20),
   /*
    * Push, which the product runs without.
    *

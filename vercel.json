@@ -1,0 +1,43 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "node scripts/vercel-build.mjs",
+  "outputDirectory": ".vercel-public",
+  "functions": {
+    "api/index.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{web/dist/index.html,server/dist/mcp/markdownWorker.js,server/dist/fileTextWorker.js,server/migrations/**}"
+    },
+    "api/cron.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{server/dist/mcp/markdownWorker.js,server/dist/fileTextWorker.js,server/migrations/**}"
+    }
+  },
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/cron",
+      "destination": "/api/cron"
+    },
+    {
+      "source": "/((?!api/cron$).*)",
+      "destination": "/api/index"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron?mode=all",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}

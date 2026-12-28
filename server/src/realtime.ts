@@ -32,7 +32,7 @@ const local = new Map<string, Set<Handler>>()
 // application's role, not the owner: LISTEN asks no privilege, and a
 // connection that runs no query has no business holding the one role in
 // the database every policy lets through.
-const connect = () => postgres(env.databaseUrlApp, { max: 1, onnotice: () => {} })
+const connect = () => postgres(env.databaseUrlAppDirect, { max: 1, onnotice: () => {} })
 let listener = connect()
 
 let started: Promise<void> | null = null

@@ -12,7 +12,11 @@ import { pathToFileURL } from 'node:url'
 // The project path contains a space, so comparing strings against file:// does
 // not work: pathToFileURL encodes it as %20, a template string does not.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const url = process.env.DATABASE_URL ?? 'postgres://tracker:tracker@localhost:5433/tracker'
+  const url =
+    process.env.DATABASE_URL_DIRECT ??
+    process.env.DATABASE_URL_UNPOOLED ??
+    process.env.DATABASE_URL ??
+    'postgres://tracker:tracker@localhost:5433/tracker'
   const { edition } = await import('../edition.js')
   const { BackupFailed, migrateWithBackup } = await import('../backup.js')
   const { applied } = await migrateWithBackup(url, edition).catch((e: unknown) => {
