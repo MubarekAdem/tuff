@@ -433,6 +433,10 @@ export async function checkRuntimeConfig(): Promise<void> {
 
 let serverlessReady: Promise<void> | null = null
 
+export function markServerReady(): void {
+  serverlessReady = Promise.resolve()
+}
+
 export function ensureServerlessReady(): Promise<void> {
   if (!serverlessReady) {
     serverlessReady = (async () => {

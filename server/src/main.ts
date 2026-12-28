@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server'
-import { app, checkRuntimeConfig, ensureInstanceReady, mountClient, registerWebSockets } from './app.js'
+import { app, checkRuntimeConfig, ensureInstanceReady, markServerReady, mountClient, registerWebSockets } from './app.js'
 import { whereBytesGo } from './storage.js'
 import { env } from './env.js'
 import * as coedit from './coedit.js'
@@ -33,6 +33,7 @@ await checkRuntimeConfig().catch((e: unknown) => {
   console.error(e instanceof Error ? e.message : String(e))
   process.exit(1)
 })
+markServerReady()
 
 /* Once, before listening — on the service, IndexNow told of the pages that
    changed while the live site is still the deployment before this one. */
