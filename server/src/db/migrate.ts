@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import postgres from 'postgres'
 import { authUrlFrom } from './authUrl.js'
-import { directUrlFor, shouldUsePlainRolePasswords } from './directUrl.js'
+import { deriveRoleUrl, directUrlFor, shouldUsePlainRolePasswords } from './directUrl.js'
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations')
 
@@ -224,12 +224,15 @@ export async function migrate(
         applied.push(file)
       }
     }
-    await letTheAppIn(sql, process.env.DATABASE_URL_APP, undefined, plainPasswords)
-    await letTheAppIn(sql, process.env.DATABASE_URL_WORKER, 'tracker_worker', plainPasswords)
+    const ownerBase = process.env.DATABASE_URL ?? url
+    const appUrl = deriveRoleUrl('tracker_app', ownerBase, process.env.DATABASE_URL_APP)
+    const workerUrl = deriveRoleUrl('tracker_worker', ownerBase, process.env.DATABASE_URL_WORKER)
+    await letTheAppIn(sql, appUrl, undefined, plainPasswords)
+    await letTheAppIn(sql, workerUrl, 'tracker_worker', plainPasswords)
     /* The sign-in role from `DATABASE_URL_AUTH`, or from what `db/authUrl.ts`
        makes of `DATABASE_URL_APP` — the string the serving start connects
        with, so the two cannot disagree. Once it exists (migration 308). */
-    await letTheAppIn(sql, authUrlFrom(process.env.DATABASE_URL_AUTH, process.env.DATABASE_URL_APP), 'tracker_auth', plainPasswords)
+    await letTheAppIn(sql, authUrlFrom(process.env.DATABASE_URL_AUTH, appUrl), 'tracker_auth', plainPasswords)
     await after?.(sql)
     return applied
   } finally {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { authUrlFrom } from './db/authUrl.js'
-import { directUrlFor } from './db/directUrl.js'
+import { deriveRoleUrl, directUrlFor } from './db/directUrl.js'
 function required(name: string): string {
   const v = process.env[name]
   if (!v) throw new Error(`${name} is not set — see .env.example`)
@@ -201,21 +201,25 @@ export function readOidcName(raw: string | undefined): string {
 /* Read once at start as well, so a name it refuses stops the server there. */
 readOidcName(process.env.OIDC_NAME)
 
+const ownerDatabaseUrl = required('DATABASE_URL')
+const effectiveAppUrl = deriveRoleUrl('tracker_app', ownerDatabaseUrl, process.env.DATABASE_URL_APP) || ownerDatabaseUrl
+const effectiveWorkerUrl = deriveRoleUrl('tracker_worker', ownerDatabaseUrl, process.env.DATABASE_URL_WORKER)
+
 export const env = {
   /** The table owner. Migrations and seed only: it bypasses RLS. */
-  databaseUrl: required('DATABASE_URL'),
+  databaseUrl: ownerDatabaseUrl,
   /** Direct (non-pooled) owner URL for migrations and advisory locks on Neon. */
-  databaseUrlDirect: directUrlFor(required('DATABASE_URL'), process.env.DATABASE_URL_DIRECT ?? process.env.DATABASE_URL_UNPOOLED),
+  databaseUrlDirect: directUrlFor(ownerDatabaseUrl, process.env.DATABASE_URL_DIRECT ?? process.env.DATABASE_URL_UNPOOLED),
   /** The application role. RLS applies to it — all runtime goes through here. */
-  databaseUrlApp: process.env.DATABASE_URL_APP ?? required('DATABASE_URL'),
+  databaseUrlApp: effectiveAppUrl,
   /** Direct (non-pooled) app URL for Postgres `LISTEN`/`NOTIFY` (`realtime.ts`). */
-  databaseUrlAppDirect: directUrlFor(process.env.DATABASE_URL_APP ?? required('DATABASE_URL'), process.env.DATABASE_URL_APP_DIRECT),
+  databaseUrlAppDirect: directUrlFor(effectiveAppUrl, process.env.DATABASE_URL_APP_DIRECT),
   /** The worker's role, which alone may call the worker's functions — migration 153. */
-  databaseUrlWorker: process.env.DATABASE_URL_WORKER ?? '',
+  databaseUrlWorker: effectiveWorkerUrl,
   /** The sign-in role, which alone may write a way in, make a session or a
       token, or delete an account — migration 308.
       `DATABASE_URL_AUTH`, or made from `DATABASE_URL_APP` (`db/authUrl.ts`). */
-  databaseUrlAuth: authUrlFrom(process.env.DATABASE_URL_AUTH, process.env.DATABASE_URL_APP),
+  databaseUrlAuth: authUrlFrom(process.env.DATABASE_URL_AUTH, effectiveAppUrl),
   /** Bearer secret protecting `/api/cron` when running worker passes on Vercel Cron. */
   get cronSecret(): string {
     return (process.env.CRON_SECRET ?? '').trim()
