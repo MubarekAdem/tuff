@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { seal } from '../auth/seal.js'
 import type { Tx } from '../db.js'
 import { env, readMailFrom } from '../env.js'
-import { envMailSender, forgetSavedMail, nearbyHost, savedMail } from '../mail.js'
+import { envMailSender, forgetSavedMail, nearbyHost, savedMail, telegramConfigured } from '../mail.js'
 import { mailServerAddress } from '../outbound.js'
 import { forgetPushSubject } from '../pushKey.js'
 
@@ -105,8 +105,12 @@ export function mailRefusal(input: MailInput): MailRefusal | null {
  * say instead.
  */
 export async function saveMail(tx: Tx, input: MailInput, setupHash: string | null): Promise<'saved' | MailRefusal> {
-  if (envMailSender()) {
-    return refuse('mail_from_env', 'Mail is set by the server’s environment. Change SMTP_URL or RESEND_API_KEY there.', 409)
+  if (telegramConfigured() || envMailSender()) {
+    return refuse(
+      'mail_from_env',
+      'Mail is set by the server’s environment. Change TELEGRAM_BOT_TOKEN, SMTP_URL or RESEND_API_KEY there.',
+      409,
+    )
   }
   const wrong = mailRefusal(input)
   if (wrong) return wrong
@@ -145,8 +149,12 @@ export async function saveMail(tx: Tx, input: MailInput, setupHash: string | nul
 
 /** Disconnected. False when the database says this caller may not. */
 export async function clearMail(tx: Tx, setupHash: string | null): Promise<boolean | MailRefusal> {
-  if (envMailSender()) {
-    return refuse('mail_from_env', 'Mail is set by the server’s environment. Change SMTP_URL or RESEND_API_KEY there.', 409)
+  if (telegramConfigured() || envMailSender()) {
+    return refuse(
+      'mail_from_env',
+      'Mail is set by the server’s environment. Change TELEGRAM_BOT_TOKEN, SMTP_URL or RESEND_API_KEY there.',
+      409,
+    )
   }
   const [r] = await tx<{ ok: boolean }[]>`select instance_mail_clear(${setupHash}) as ok`
   return r?.ok === true

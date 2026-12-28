@@ -129,9 +129,80 @@ export function senderFor(resend: boolean, smtp: boolean, edition: 'resend' | 's
   return smtp ? 'smtp' : resend ? 'resend' : null
 }
 
+/** Whether outgoing emails are routed to a Telegram bot instead of SMTP/Resend. */
+export function telegramConfigured(): boolean {
+  return Boolean(env.telegramBotToken && env.telegramChatId)
+}
+
 /** Which way the environment sends — `SMTP_URL` or `RESEND_API_KEY` — which wins over anything saved. */
 export function envMailSender(): 'resend' | 'smtp' | null {
   return senderFor(Boolean(env.resendApiKey), Boolean(env.smtp), edition.mail)
+}
+
+/** Formats an outgoing `Mail` object into a plain-text Telegram message (auto-linkified by Telegram). */
+export function formatTelegramMail(mail: Mail): string {
+  const shown = fromShown(mail.fromName ?? '', mail.via, { bare: mail.bare === true, someone: mail.someone ?? '' })
+  const header = [`📧 ${oneLine(mail.subject)}`, `To: ${mail.to}`]
+  if (shown) header.push(`From: ${shown}`)
+  if (mail.replyTo) header.push(`Reply-To: ${mail.replyTo}`)
+  return `${header.join('\n')}\n\n${mail.text.trim()}`
+}
+
+/** Splits long messages (e.g. digests) to stay safely under Telegram's 4096-character limit. */
+export function splitTelegramText(text: string, maxLen = 4000): string[] {
+  if (text.length <= maxLen) return [text]
+  const chunks: string[] = []
+  let rest = text
+  while (rest.length > maxLen) {
+    let cut = rest.lastIndexOf('\n', maxLen)
+    if (cut < Math.floor(maxLen / 2)) cut = maxLen
+    chunks.push(rest.slice(0, cut).trimEnd())
+    rest = rest.slice(cut).trimStart()
+  }
+  if (rest) chunks.push(rest)
+  return chunks
+}
+
+let warnedMissingTelegramChat = false
+
+async function sendTelegram(mail: Mail, token: string, chatIdRaw: string): Promise<boolean> {
+  const chats = chatIdRaw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!chats.length) return false
+  const chunks = splitTelegramText(formatTelegramMail(mail))
+  const url = `https://api.telegram.org/bot${token}/sendMessage`
+  let anyOk = false
+  for (const chatId of chats) {
+    let chatOk = true
+    for (const text of chunks) {
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text,
+            // Prevent Telegram's crawler from pre-fetching one-time verify/reset/invite links.
+            link_preview_options: { is_disabled: true },
+          }),
+          signal: AbortSignal.timeout(10_000),
+        })
+        if (!r.ok) {
+          chatOk = false
+          console.error(`[mail] Telegram refused (${chatId}): ${r.status}`)
+          break
+        }
+      } catch (e) {
+        chatOk = false
+        console.error(`[mail] could not reach Telegram (${chatId})`, e instanceof Error ? e.name : 'error')
+        break
+      }
+    }
+    if (chatOk) anyOk = true
+  }
+  return anyOk
 }
 
 /*
@@ -232,12 +303,12 @@ export function mailSender(): 'resend' | 'smtp' | null {
 
 /** Whether letters leave this server, as last read — `mailOn` waits for a fresh answer. */
 export function mailConfigured(): boolean {
-  return mailSender() !== null
+  return telegramConfigured() || mailSender() !== null
 }
 
 /** Whether letters leave this server, asked of the saved settings when they are old. */
 export async function mailOn(): Promise<boolean> {
-  if (envMailSender()) return true
+  if (telegramConfigured() || envMailSender()) return true
   return (await savedMail()) !== null
 }
 
@@ -265,6 +336,9 @@ export type MailSetup = {
 
 export async function mailSetup(): Promise<MailSetup> {
   const none: MailSetup = { source: null, via: null, host: null, port: null, security: null, user: null, secret_set: false, sender: null }
+  if (telegramConfigured()) {
+    return { ...none, source: 'env', via: null, secret_set: true, sender: 'Telegram Bot' }
+  }
   const fromEnv = envMailSender()
   if (fromEnv === 'smtp' && env.smtp) {
     const o = smtpOptions(env.smtp.url)
@@ -354,6 +428,11 @@ export async function send(mail: Mail): Promise<boolean> {
         () => {},
       )
     }
+  }
+  if (telegramConfigured()) return sendTelegram(mail, env.telegramBotToken, env.telegramChatId)
+  if (env.telegramBotToken && !env.telegramChatId && !warnedMissingTelegramChat) {
+    warnedMissingTelegramChat = true
+    console.error('[mail] TELEGRAM_BOT_TOKEN is set, but TELEGRAM_CHAT_ID is missing. Message your bot and set TELEGRAM_CHAT_ID.')
   }
   const way = await mailWay()
   if (way === 'refused') return false

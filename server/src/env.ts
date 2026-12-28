@@ -275,6 +275,13 @@ export const env = {
       at start, so a server it would not be safe on never listens. */
   tryLocalhost: readTryLocalhost(process.env.TRY_LOCALHOST, process.env.APP_URL),
   resendApiKey: process.env.RESEND_API_KEY ?? '',
+  /** Optional Telegram bot delivery for all outgoing emails and links (no MAIL_FROM required). */
+  get telegramBotToken(): string {
+    return (process.env.TELEGRAM_BOT_TOKEN ?? '').trim()
+  },
+  get telegramChatId(): string {
+    return (process.env.TELEGRAM_CHAT_ID ?? '').trim()
+  },
   /** GIFs from KLIPY — `docs/specs/gifs.md`. Empty: no GIF button. */
   klipyApiKey: process.env.KLIPY_API_KEY ?? '',
   /* Empty when unset — Compose passes an unset variable as empty. The
