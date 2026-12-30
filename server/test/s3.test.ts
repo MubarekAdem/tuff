@@ -68,7 +68,10 @@ test('the signing key is derived the way AWS documents', () => {
 test('a half-configured bucket is no bucket', () => {
   const was = { ...process.env }
   try {
-    for (const k of ['ENDPOINT', 'BUCKET', 'KEY', 'SECRET']) delete process.env[`STORAGE_S3_${k}`]
+    for (const k of ['ENDPOINT', 'BUCKET', 'KEY', 'SECRET', 'REGION']) delete process.env[`STORAGE_S3_${k}`]
+    for (const k of ['AWS_ENDPOINT_URL_S3', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION', 'NEON_STORAGE_BUCKET']) {
+      delete process.env[k]
+    }
     assert.equal(configured(), null, 'nothing set')
 
     process.env.STORAGE_S3_ENDPOINT = 'https://example.r2.cloudflarestorage.com'
@@ -80,6 +83,35 @@ test('a half-configured bucket is no bucket', () => {
     const b = configured()
     assert.ok(b, 'all four set')
     assert.equal(b.region, 'auto', 'R2 ignores the region, and it is still signed')
+  } finally {
+    process.env = was
+  }
+})
+
+test('configured falls back to Neon Object Storage AWS_* env vars', () => {
+  const was = { ...process.env }
+  try {
+    for (const k of ['ENDPOINT', 'BUCKET', 'KEY', 'SECRET', 'REGION']) delete process.env[`STORAGE_S3_${k}`]
+    for (const k of ['AWS_ENDPOINT_URL_S3', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION', 'NEON_STORAGE_BUCKET']) {
+      delete process.env[k]
+    }
+
+    process.env.AWS_ENDPOINT_URL_S3 = 'https://br-cool-darkness-a1b2c3d4.storage.c-1.us-east-2.aws.neon.tech'
+    process.env.AWS_ACCESS_KEY_ID = 'neon-key'
+    process.env.AWS_SECRET_ACCESS_KEY = 'neon-secret'
+    const inferred = configured()
+    assert.ok(inferred)
+    assert.equal(inferred.bucket, 'uploads')
+    assert.equal(inferred.region, 'us-east-2')
+    assert.equal(inferred.accessKey, 'neon-key')
+    assert.equal(inferred.secretKey, 'neon-secret')
+
+    process.env.AWS_REGION = 'eu-central-1'
+    process.env.STORAGE_S3_BUCKET = 'custom-bucket'
+    const explicit = configured()
+    assert.ok(explicit)
+    assert.equal(explicit.bucket, 'custom-bucket')
+    assert.equal(explicit.region, 'eu-central-1')
   } finally {
     process.env = was
   }

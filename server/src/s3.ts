@@ -182,8 +182,18 @@ function signed(b: Bucket, method: string, url: URL, hashed: string): { authoriz
   }
 }
 
+/** Read the AWS region out of a Neon Object Storage branch endpoint when unset. */
+function regionFromEndpoint(endpoint: string): string | null {
+  const m = /\.storage\.[^./]+\.([a-z0-9-]+)\.aws\.neon\.tech(?:\/|$)/i.exec(endpoint)
+  return m?.[1] ?? null
+}
+
 /**
  * The bucket this deployment writes to, or null for the local disk.
+ *
+ * Accepts either the app's `STORAGE_S3_*` variables or the standard `AWS_*`
+ * variables injected by Neon Object Storage (`AWS_ENDPOINT_URL_S3`,
+ * `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`).
  *
  * Null is the ordinary state in development: a bucket to run the tests
  * against is a thing to set up before anybody can run them, and the disk
@@ -191,10 +201,11 @@ function signed(b: Bucket, method: string, url: URL, hashed: string): { authoriz
  * driver changes underneath without anything above it knowing.
  */
 export function configured(): Bucket | null {
-  const endpoint = process.env.STORAGE_S3_ENDPOINT
-  const bucket = process.env.STORAGE_S3_BUCKET
-  const accessKey = process.env.STORAGE_S3_KEY
-  const secretKey = process.env.STORAGE_S3_SECRET
+  const endpoint = process.env.STORAGE_S3_ENDPOINT || process.env.AWS_ENDPOINT_URL_S3
+  const bucket =
+    process.env.STORAGE_S3_BUCKET || process.env.NEON_STORAGE_BUCKET || (process.env.AWS_ENDPOINT_URL_S3 ? 'uploads' : undefined)
+  const accessKey = process.env.STORAGE_S3_KEY || process.env.AWS_ACCESS_KEY_ID
+  const secretKey = process.env.STORAGE_S3_SECRET || process.env.AWS_SECRET_ACCESS_KEY
   if (!endpoint || !bucket || !accessKey || !secretKey) return null
   return {
     endpoint,
@@ -202,7 +213,7 @@ export function configured(): Bucket | null {
     accessKey,
     secretKey,
     // R2 ignores the region but it is still signed, and `auto` is what
-    // their documentation uses. Anything else needs it set properly.
-    region: process.env.STORAGE_S3_REGION ?? 'auto',
+    // their documentation uses. Neon Object Storage and others need a real one.
+    region: process.env.STORAGE_S3_REGION || process.env.AWS_REGION || regionFromEndpoint(endpoint) || 'auto',
   }
 }
