@@ -6,13 +6,14 @@ import { SAID } from '../words/said.js'
 import type { CommentOnObject } from '@tracker/shared-schema'
 import { api } from '../data/api.js'
 import { dropUndo, offerUndo } from '../data/undo.js'
-import { asDoc, namedIn, plain, retext, withCard, type Named } from '../data/doc.js'
+import { asDoc, withCard } from '../data/doc.js'
+import { extraNodes, isDocEmpty, stripNoteFromDoc, withAttachments, type CommentDoc } from '../data/pasteFormat.js'
 import { noteOf } from '../data/note.js'
 import { anyAgent, wakesOf } from '../data/wakes.js'
 import { WakeLine, wakeSaid } from './WakeLine.jsx'
 import { Doc } from './Doc.jsx'
 import { Origin } from './Origin.jsx'
-import { Avatar, Composer, GroupLabel, Hairline, Panel, Popover, useNaming, notALogin } from './kit.jsx'
+import { Avatar, CommentEditField, Composer, GroupLabel, Hairline, Panel, Popover, attachmentNodes } from './kit.jsx'
 import { Icon } from './glyphs.jsx'
 import { Choices } from './Choices.jsx'
 import type { Callable } from './Editor.jsx'
@@ -358,8 +359,16 @@ export function Comments({
             {...(people ? { people } : {})}
             {...wakeUnder(people, meId, note)}
             beside={<DeliveryPick d={d} />}
-            onSend={(text, attached, named, card) => {
+            onSend={(text, attached, named, card, richDoc) => {
               /* `/note` first: a note, which wakes no agent. Nothing after it is nothing to send. */
+              if (richDoc) {
+                const parsed = stripNoteFromDoc(richDoc)
+                if (parsed.note && isDocEmpty(parsed.doc) && !attached.length) return
+                const body = withCard(withAttachments(parsed.doc, attachmentNodes(attached)), card)
+                setNote('')
+                void acts.add(body, null, parsed.note).catch(() => setNote(text))
+                return
+              }
               const n = noteOf(text.trim())
               if (n.note && !n.text && !attached.length) return
               setNote('')
@@ -511,7 +520,15 @@ function Thread({
                 {...(people ? { people } : {})}
                 {...wakeUnder(people, meId, reply)}
                 beside={pill}
-                onSend={(text, attached, named, card) => {
+                onSend={(text, attached, named, card, richDoc) => {
+                  if (richDoc) {
+                    const parsed = stripNoteFromDoc(richDoc)
+                    if (parsed.note && isDocEmpty(parsed.doc) && !attached.length) return
+                    const body = withCard(withAttachments(parsed.doc, attachmentNodes(attached)), card)
+                    setReply('')
+                    void acts.add(body, top.id, parsed.note).catch(() => setReply(text))
+                    return
+                  }
                   const n = noteOf(text.trim())
                   if (n.note && !n.text && !attached.length) return
                   setReply('')
@@ -568,22 +585,10 @@ function Said({
   acts: Acts
   people?: readonly Callable[] | undefined
 }) {
-  const [editing, setEditing] = useState<string | null>(null)
-  /* Who @ named while editing, beside who the comment already named —
-     `docs/specs/task-mentions.md`. */
-  const [picked, setPicked] = useState<Named[]>([])
-  const call = useNaming(
-    editing ?? '',
-    (v) => setEditing(v),
-    editing === null ? [] : (people ?? []),
-    (n) => setPicked((had) => [...had, n]),
-  )
+  const [editing, setEditing] = useState(false)
   /* What is not words, while editing — each can be taken out, and the edit
      keeps what is left. */
   const [extras, setExtras] = useState<unknown[]>([])
-  /* Escape has to stop the blur that follows it from keeping what it just
-     threw away. Held in a ref because the blur arrives in the same tick. */
-  const dropped = useRef(false)
   const may = (mine || canEditAny) && !comment.id.startsWith('pending:')
   /* Anybody who can read it reacts to it — the chat's rule, and the
      server's policy says so. Not to one still on its way: it has no id. */
@@ -607,20 +612,26 @@ function Said({
   }, [mine])
 
   function open() {
-    setPicked([])
-    setExtras(kept(comment.body))
-    setEditing(plain(comment.body))
+    setExtras(extraNodes(comment.body))
+    setEditing(true)
   }
 
-  async function keep(text: string) {
-    setEditing(null)
-    const said = text.trim()
-    const before = kept(comment.body)
-    if (said === plain(comment.body).trim() && extras.length === before.length && picked.length === 0) return
-    // What is not words is kept unless it was taken out here: the picture
-    // sent with it is not the person's typo — `docs/specs/rich-text.md`.
-    /* And the names in its words, wherever the edit left their words alone. */
-    await acts.edit(comment.id, retext({ type: 'doc', content: extras }, said, [...namedIn(comment.body), ...picked])).catch(() => {})
+  async function keep(nextDoc: CommentDoc) {
+    setEditing(false)
+    const before = extraNodes(comment.body)
+    const body = withAttachments(nextDoc, extras)
+    const oldBody = withAttachments(
+      {
+        type: 'doc',
+        content:
+          (comment.body as { content?: CommentDoc['content'] } | null)?.content?.filter(
+            (n) => n.type !== 'attachment' && n.type !== 'preview' && n.type !== 'gif',
+          ) ?? [],
+      },
+      before,
+    )
+    if (extras.length === before.length && JSON.stringify(body) === JSON.stringify(oldBody)) return
+    await acts.edit(comment.id, body).catch(() => {})
   }
 
   return (
@@ -725,10 +736,9 @@ function Said({
           )}
         </div>
 
-        {editing === null ? (
-          /* Drawn rather than flattened: a comment is written as one line, but
-             one written by a tool or pasted from somewhere can carry
-             structure, and `plain()` threw it away silently. */
+        {!editing ? (
+          /* Drawn rather than flattened: a comment can carry headings, lists,
+             code, bold/italic, links, and attachments. */
           <>
             <Doc body={comment.body} />
             {/* Each emoji once, the chat's pills. */}
@@ -766,52 +776,13 @@ function Said({
           </>
         ) : (
           <>
-            {/*
-              It has to look like a field.
-              
-              The first version replaced the text with a bare transparent
-              input in the same place, which is the right *position* and no
-              signal at all: press edit and nothing changes but the caret.
-              The ground is the one every other field in the product has, and
-              the line height matches the paragraph it replaces so the row
-              does not change height as it opens.
-            */}
-            <span className="relative flex flex-col">
-              {call.list}
-              <input
-                {...notALogin}
-                data-testid="edit-comment-field"
-                autoFocus
-                className="w-full rounded-[var(--r-row)] px-2 text-base leading-[1.5] outline-none bg-track text-ink"
-                style={{
-                  letterSpacing: 'var(--track-body)',
-                }}
-                value={editing}
-                onChange={(e) => setEditing(e.target.value)}
-                onKeyDown={(e) => {
-                  if (call.key(e)) return
-                  if (e.key === 'Enter') {
-                    void keep(e.currentTarget.value)
-                  } else if (e.key === 'Escape') {
-                    dropped.current = true
-                    setEditing(null)
-                  }
-                }}
-                // Kept on the way out, the same as the task's title: leaving a
-                // field is not a way of throwing away what was typed in it.
-                onBlur={(e) => {
-                  if (dropped.current) {
-                    dropped.current = false
-                    return
-                  }
-                  void keep(e.currentTarget.value)
-                }}
-              />
-            </span>
-            {/* Said once, quietly, and directly under the field it is about.
-                Enter and Escape are invisible otherwise, and a control whose
-                two exits are both guesses is one people leave by clicking
-                away and hoping. */}
+            <CommentEditField
+              initial={comment.body}
+              people={people ?? []}
+              onSave={(doc) => void keep(doc)}
+              onCancel={() => setEditing(false)}
+            />
+            {/* Said once, quietly, and directly under the field it is about. */}
             <span className="pl-2 text-xs text-ink-3">{SAYS.enterToKeep}</span>
             {/* What is not words, still there — each with a way to take it
                 out, kept on the edit's Enter like the words are. */}
@@ -841,10 +812,4 @@ function Said({
       </div>
     </div>
   )
-}
-
-/** The parts of a body that are not the line somebody typed. */
-function kept(body: unknown): unknown[] {
-  const doc = body as { content?: { type?: string }[] } | null
-  return (doc?.content ?? []).filter((n) => n.type !== 'paragraph')
 }

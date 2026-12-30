@@ -1126,7 +1126,7 @@ function render(node: Node, key: string): React.ReactNode {
   if (node.type === 'bulletList' || node.type === 'orderedList') {
     const Tag = BLOCK[node.type] as 'ul'
     return (
-      <Tag key={key} className={node.type === 'bulletList' ? 'list-disc pl-5' : 'list-decimal pl-5'}>
+      <Tag key={key} className={`${node.type === 'bulletList' ? 'list-disc' : 'list-decimal'} flex flex-col gap-1 pl-5`}>
         {kids}
       </Tag>
     )

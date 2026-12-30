@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { COMMENTS as W } from '../words/comments.js'
 import { asDoc, withCard } from '../data/doc.js'
+import { isDocEmpty, withAttachments } from '../data/pasteFormat.js'
 import { Comments, type Comment, type OnWordsThreads } from './Comments.jsx'
-import { Avatar, Composer } from './kit.jsx'
+import { Avatar, Composer, attachmentNodes } from './kit.jsx'
 
 /**
  * A thread beside the words it is on.
@@ -117,8 +118,24 @@ export function WordsCard({
               value={note}
               onChange={setNote}
               projectId={projectId}
-              onSend={(text, attached, named, linkCard) => {
+              onSend={(text, attached, named, linkCard, richDoc) => {
                 const said = text.trim()
+                if (richDoc) {
+                  if (isDocEmpty(richDoc) && attached.length === 0) return
+                  const body = withCard(withAttachments(richDoc, attachmentNodes(attached)), linkCard)
+                  setNote('')
+                  setRefused(null)
+                  setSending(said)
+                  void card
+                    .send(body)
+                    .then((id) => onMade(id))
+                    .catch((e: Error & { said?: { error?: { code?: string } } }) => {
+                      setSending(null)
+                      setNote(text)
+                      setRefused(e.said?.error?.code === 'anchor_gone' ? W.wordsGone : W.couldNotComment)
+                    })
+                  return
+                }
                 if (!said && attached.length === 0) return
                 setNote('')
                 setRefused(null)
