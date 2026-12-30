@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server'
 import { app, checkRuntimeConfig, ensureInstanceReady, markServerReady, mountClient, registerWebSockets } from './app.js'
 import { whereBytesGo } from './storage.js'
+import { storageEnvStatus } from './s3.js'
 import { env } from './env.js'
 import * as coedit from './coedit.js'
 import { BackupFailed, migrateWithBackup } from './backup.js'
@@ -43,10 +44,11 @@ const server = serve({ fetch: app.fetch, port: env.port }, (info) => {
   console.log(`server: http://localhost:${info.port}`)
   if (env.tryLocalhost) console.log(`try mode: for this computer only, at ${env.appUrl}, not for a server`)
   readMarkdown('').catch((e: unknown) => console.error('[markdown]', e))
+  const status = storageEnvStatus()
   console.log(
     whereBytesGo()
       ? `storage: bucket ${whereBytesGo()}`
-      : `storage: the disk, ${process.env.STORAGE_DIR ?? '.storage'} — uploads are lost with it unless it is a volume`,
+      : `storage: the disk, ${process.env.STORAGE_DIR ?? '.storage'} — uploads are lost with it unless it is a volume (missing: ${status.missing.join(', ') || 'none'})`,
   )
 })
 injectWebSocket(server)

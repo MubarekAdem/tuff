@@ -18,4 +18,7 @@ export const VERSION = '1.12.0'
  * says it in the environment; the image is given it at build time
  * (`GIT_SHA`, a build argument in the Dockerfile).
  */
-export const COMMIT = (process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_SHA || 'unknown').slice(0, 7)
+export const COMMIT = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_SHA || 'unknown').slice(
+  0,
+  7,
+)

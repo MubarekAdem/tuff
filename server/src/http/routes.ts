@@ -23,6 +23,7 @@ import { env } from '../env.js'
 import { COMMIT, VERSION } from '../version.js'
 import { chose } from '../presence.js'
 import { cookieHeaders, faced, linkFor, FILE_COOKIE, fileCookie, put, readFileCookie, whereBytesGo, whereLinksGo } from '../storage.js'
+import { storageEnvStatus } from '../s3.js'
 import { brandHere } from '../brand.js'
 import { UNPROVED, authenticate, allow, allowedActions, offHostActions, planSaid, type AuthContext } from '../auth/context.js'
 import { agentsHeld } from '../ceilings.js'
@@ -480,6 +481,7 @@ app.get('/health', async (c) => {
        difference between files that survive a deploy and files that do
        not. Names, never credentials. */
     storage: whereBytesGo() ? 'bucket' : 'disk',
+    storage_env: storageEnvStatus(),
     links: whereLinksGo(),
   })
 })

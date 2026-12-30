@@ -200,12 +200,37 @@ function regionFromEndpoint(endpoint: string): string | null {
  * driver exists so that nobody has to. Production sets these four and the
  * driver changes underneath without anything above it knowing.
  */
+function readEnv(name: string): string | undefined {
+  const v = process.env[name]?.trim()
+  return v ? v : undefined
+}
+
+/** Non-secret presence report showing which storage env vars the process sees. */
+export function storageEnvStatus() {
+  const endpoint = Boolean(readEnv('STORAGE_S3_ENDPOINT') || readEnv('AWS_ENDPOINT_URL_S3'))
+  const key = Boolean(readEnv('STORAGE_S3_KEY') || readEnv('AWS_ACCESS_KEY_ID'))
+  const secret = Boolean(readEnv('STORAGE_S3_SECRET') || readEnv('AWS_SECRET_ACCESS_KEY'))
+  const region = Boolean(readEnv('STORAGE_S3_REGION') || readEnv('AWS_REGION'))
+  const bucket = Boolean(readEnv('STORAGE_S3_BUCKET') || readEnv('NEON_STORAGE_BUCKET') || readEnv('AWS_ENDPOINT_URL_S3'))
+  return {
+    endpoint,
+    bucket,
+    key,
+    secret,
+    region,
+    missing: [
+      ...(!endpoint ? ['AWS_ENDPOINT_URL_S3'] : []),
+      ...(!key ? ['AWS_ACCESS_KEY_ID'] : []),
+      ...(!secret ? ['AWS_SECRET_ACCESS_KEY'] : []),
+    ],
+  }
+}
+
 export function configured(): Bucket | null {
-  const endpoint = process.env.STORAGE_S3_ENDPOINT || process.env.AWS_ENDPOINT_URL_S3
-  const bucket =
-    process.env.STORAGE_S3_BUCKET || process.env.NEON_STORAGE_BUCKET || (process.env.AWS_ENDPOINT_URL_S3 ? 'uploads' : undefined)
-  const accessKey = process.env.STORAGE_S3_KEY || process.env.AWS_ACCESS_KEY_ID
-  const secretKey = process.env.STORAGE_S3_SECRET || process.env.AWS_SECRET_ACCESS_KEY
+  const endpoint = readEnv('STORAGE_S3_ENDPOINT') || readEnv('AWS_ENDPOINT_URL_S3')
+  const bucket = readEnv('STORAGE_S3_BUCKET') || readEnv('NEON_STORAGE_BUCKET') || (readEnv('AWS_ENDPOINT_URL_S3') ? 'uploads' : undefined)
+  const accessKey = readEnv('STORAGE_S3_KEY') || readEnv('AWS_ACCESS_KEY_ID')
+  const secretKey = readEnv('STORAGE_S3_SECRET') || readEnv('AWS_SECRET_ACCESS_KEY')
   if (!endpoint || !bucket || !accessKey || !secretKey) return null
   return {
     endpoint,
@@ -214,6 +239,6 @@ export function configured(): Bucket | null {
     secretKey,
     // R2 ignores the region but it is still signed, and `auto` is what
     // their documentation uses. Neon Object Storage and others need a real one.
-    region: process.env.STORAGE_S3_REGION || process.env.AWS_REGION || regionFromEndpoint(endpoint) || 'auto',
+    region: readEnv('STORAGE_S3_REGION') || readEnv('AWS_REGION') || regionFromEndpoint(endpoint) || 'auto',
   }
 }
